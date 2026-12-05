@@ -1,0 +1,590 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isVerifiedOwnerEmail() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email == 'akbrkhn143@gmail.com';
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        isVerifiedOwnerEmail() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // --- 1. ADMINS ---
+    function isValidAdmin(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+             data.age is int && data.age >= 18 && data.age <= 120 &&
+             data.mobile is string && data.mobile.size() >= 7 && data.mobile.size() <= 20 &&
+             data.email is string && data.email.size() >= 5 && data.email.size() <= 120 &&
+             data.role in ['OWNER', 'ADMIN'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isAdmin() || (isSignedIn() && request.auth.uid == adminId));
+      allow list: if isAdmin();
+
+      allow create: if isValidId(adminId) &&
+                       isSignedIn() &&
+                       incoming().keys().hasAll(['uid', 'name', 'age', 'mobile', 'email', 'role', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'name', 'age', 'mobile', 'email', 'role', 'createdAt', 'updatedAt']) &&
+                       isValidAdmin(incoming()) &&
+                       (
+                         (isVerifiedOwnerEmail() && adminId == request.auth.uid && incoming().uid == request.auth.uid) ||
+                         isAdmin()
+                       );
+
+      allow update: if isValidId(adminId) &&
+                       isAdmin() &&
+                       isValidAdmin(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'age', 'mobile', 'email', 'role', 'updatedAt']);
+
+      allow delete: if isValidId(adminId) && isVerifiedOwnerEmail() && adminId != request.auth.uid;
+    }
+
+    // --- 2. DRIVERS ---
+    function isValidDriver(data) {
+      return data.driverUid is string && data.driverUid.size() <= 128 &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80 &&
+             data.mobile is string && data.mobile.size() >= 7 && data.mobile.size() <= 20 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+             data.licenseNumber is string && data.licenseNumber.size() >= 3 && data.licenseNumber.size() <= 40 &&
+             data.assignedVehicleNumber is string && data.assignedVehicleNumber.size() <= 30 &&
+             data.status in ['ACTIVE', 'INACTIVE', 'SUSPENDED'] &&
+             data.onDuty is bool &&
+             (!('activeSessionId' in data) || (data.activeSessionId is string && data.activeSessionId.size() <= 128)) &&
+             (!('lastLatitude' in data) || (data.lastLatitude is number && data.lastLatitude >= -90 && data.lastLatitude <= 90)) &&
+             (!('lastLongitude' in data) || (data.lastLongitude is number && data.lastLongitude >= -180 && data.lastLongitude <= 180)) &&
+             (!('lastLocationAtEpochMs' in data) || (data.lastLocationAtEpochMs is int && data.lastLocationAtEpochMs >= 0)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /drivers/{driverId} {
+      allow get: if isValidId(driverId) && isSignedIn() && (
+        existing().driverUid == request.auth.uid ||
+        (request.auth.token.email_verified == true && existing().email == request.auth.token.email) ||
+        isAdmin()
+      );
+
+      allow list: if isSignedIn() && (
+        existing().driverUid == request.auth.uid ||
+        (request.auth.token.email_verified == true && existing().email == request.auth.token.email) ||
+        isAdmin()
+      );
+
+      allow create: if isValidId(driverId) &&
+                       isSignedIn() &&
+                       incoming().keys().hasAll(['driverUid', 'fullName', 'mobile', 'email', 'licenseNumber', 'assignedVehicleNumber', 'status', 'onDuty', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['driverUid', 'fullName', 'mobile', 'email', 'licenseNumber', 'assignedVehicleNumber', 'status', 'onDuty', 'activeSessionId', 'lastLatitude', 'lastLongitude', 'lastLocationAtEpochMs', 'createdAt', 'updatedAt']) &&
+                       isValidDriver(incoming()) &&
+                       (
+                         isAdmin() ||
+                         (driverId == request.auth.uid && incoming().driverUid == request.auth.uid && incoming().status == 'ACTIVE' && incoming().onDuty == false)
+                       );
+
+      allow update: if isValidId(driverId) &&
+                       isSignedIn() &&
+                       isValidDriver(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isAdmin() ||
+                         // Driver claiming a pre-registered profile matching their verified email
+                         (
+                           existing().driverUid == '' &&
+                           request.auth.token.email_verified == true &&
+                           existing().email == request.auth.token.email &&
+                           incoming().driverUid == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['driverUid', 'updatedAt'])
+                         ) ||
+                         // Driver updating their own profile or active duty/GPS telemetry
+                         (
+                           existing().driverUid == request.auth.uid &&
+                           incoming().driverUid == existing().driverUid &&
+                           incoming().status == existing().status &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'fullName', 'mobile', 'licenseNumber', 'assignedVehicleNumber',
+                             'onDuty', 'activeSessionId', 'lastLatitude', 'lastLongitude', 'lastLocationAtEpochMs', 'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isValidId(driverId) && isAdmin();
+    }
+
+    // --- 3. VEHICLES ---
+    function isValidVehicle(data) {
+      return data.vehicleNumber is string && data.vehicleNumber.size() >= 2 && data.vehicleNumber.size() <= 30 &&
+             data.model is string && data.model.size() >= 2 && data.model.size() <= 60 &&
+             data.fuelType in ['DIESEL', 'PETROL', 'CNG', 'EV'] &&
+             data.assignedDriverUid is string && data.assignedDriverUid.size() <= 128 &&
+             (!('assignedDriverName' in data) || (data.assignedDriverName is string && data.assignedDriverName.size() <= 80)) &&
+             data.currentOdometerKm is number && data.currentOdometerKm >= 0 && data.currentOdometerKm <= 10000000 &&
+             data.status in ['ACTIVE', 'MAINTENANCE', 'IDLE'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /vehicles/{vehicleId} {
+      allow get: if isValidId(vehicleId) && isSignedIn() && (existing().assignedDriverUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().assignedDriverUid == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(vehicleId) &&
+                       isAdmin() &&
+                       incoming().keys().hasAll(['vehicleNumber', 'model', 'fuelType', 'assignedDriverUid', 'currentOdometerKm', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['vehicleNumber', 'model', 'fuelType', 'assignedDriverUid', 'assignedDriverName', 'currentOdometerKm', 'status', 'createdAt', 'updatedAt']) &&
+                       isValidVehicle(incoming());
+
+      allow update: if isValidId(vehicleId) &&
+                       isSignedIn() &&
+                       isValidVehicle(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isAdmin() ||
+                         (
+                           existing().assignedDriverUid == request.auth.uid &&
+                           incoming().assignedDriverUid == existing().assignedDriverUid &&
+                           incoming().currentOdometerKm >= existing().currentOdometerKm &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['currentOdometerKm', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isValidId(vehicleId) && isAdmin();
+    }
+
+    // --- 4. SALARY CONFIGURATIONS ---
+    function isValidSalaryConfig(data) {
+      return data.driverUid is string && data.driverUid.size() >= 1 && data.driverUid.size() <= 128 &&
+             data.driverName is string && data.driverName.size() >= 2 && data.driverName.size() <= 80 &&
+             data.fixedDutyHours is number && data.fixedDutyHours > 0 && data.fixedDutyHours <= 24 &&
+             data.fixedDutyAmount is number && data.fixedDutyAmount >= 0 && data.fixedDutyAmount <= 100000 &&
+             data.foodAllowanceEnabled is bool &&
+             data.foodAllowanceAmount is number && data.foodAllowanceAmount >= 0 && data.foodAllowanceAmount <= 10000 &&
+             data.overtimeEnabled is bool &&
+             data.overtimeRatePerHour is number && data.overtimeRatePerHour >= 0 && data.overtimeRatePerHour <= 10000 &&
+             data.halfHourOvertimeEnabled is bool &&
+             data.otherEarningsDefault is number && data.otherEarningsDefault >= 0 && data.otherEarningsDefault <= 50000 &&
+             data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /salaryConfigurations/{configId} {
+      allow get: if isValidId(configId) && isSignedIn() && (existing().driverUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().driverUid == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(configId) &&
+                       isAdmin() &&
+                       incoming().keys().hasAll(['driverUid', 'driverName', 'fixedDutyHours', 'fixedDutyAmount', 'foodAllowanceEnabled', 'foodAllowanceAmount', 'overtimeEnabled', 'overtimeRatePerHour', 'halfHourOvertimeEnabled', 'otherEarningsDefault', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['driverUid', 'driverName', 'fixedDutyHours', 'fixedDutyAmount', 'foodAllowanceEnabled', 'foodAllowanceAmount', 'overtimeEnabled', 'overtimeRatePerHour', 'halfHourOvertimeEnabled', 'otherEarningsDefault', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+                       incoming().updatedByUid == request.auth.uid &&
+                       isValidSalaryConfig(incoming());
+
+      allow update: if isValidId(configId) &&
+                       isAdmin() &&
+                       isValidSalaryConfig(incoming()) &&
+                       incoming().driverUid == existing().driverUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedByUid == request.auth.uid &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'driverName', 'fixedDutyHours', 'fixedDutyAmount', 'foodAllowanceEnabled', 'foodAllowanceAmount',
+                         'overtimeEnabled', 'overtimeRatePerHour', 'halfHourOvertimeEnabled', 'otherEarningsDefault', 'updatedByUid', 'updatedAt'
+                       ]);
+
+      allow delete: if isValidId(configId) && isAdmin();
+    }
+
+    // --- 5. DUTY SESSIONS ---
+    function isValidDutySession(data) {
+      return data.driverUid is string && data.driverUid.size() >= 1 && data.driverUid.size() <= 128 &&
+             data.driverName is string && data.driverName.size() >= 2 && data.driverName.size() <= 80 &&
+             data.vehicleNumber is string && data.vehicleNumber.size() >= 2 && data.vehicleNumber.size() <= 30 &&
+             data.status in ['ON_DUTY', 'COMPLETED'] &&
+             data.startTimeEpochMs is int && data.startTimeEpochMs > 0 &&
+             data.endTimeEpochMs is int && data.endTimeEpochMs >= 0 &&
+             (!('startLatitude' in data) || (data.startLatitude is number && data.startLatitude >= -90 && data.startLatitude <= 90)) &&
+             (!('startLongitude' in data) || (data.startLongitude is number && data.startLongitude >= -180 && data.startLongitude <= 180)) &&
+             (!('endLatitude' in data) || (data.endLatitude is number && data.endLatitude >= -90 && data.endLatitude <= 90)) &&
+             (!('endLongitude' in data) || (data.endLongitude is number && data.endLongitude >= -180 && data.endLongitude <= 180)) &&
+             data.startOdometerKm is number && data.startOdometerKm >= 0 && data.startOdometerKm <= 10000000 &&
+             data.endOdometerKm is number && data.endOdometerKm >= 0 && data.endOdometerKm <= 10000000 &&
+             data.totalKilometers is number && data.totalKilometers >= 0 && data.totalKilometers <= 50000 &&
+             data.actualDutyHours is number && data.actualDutyHours >= 0 && data.actualDutyHours <= 72 &&
+             data.fixedDutyHours is number && data.fixedDutyHours > 0 && data.fixedDutyHours <= 24 &&
+             data.fixedAmount is number && data.fixedAmount >= 0 &&
+             data.foodAllowance is number && data.foodAllowance >= 0 &&
+             data.overtimeHours is number && data.overtimeHours >= 0 &&
+             data.overtimeAmount is number && data.overtimeAmount >= 0 &&
+             data.otherEarnings is number && data.otherEarnings >= 0 &&
+             data.advanceDeduction is number && data.advanceDeduction >= 0 &&
+             data.grossEarnings is number && data.grossEarnings >= 0 &&
+             data.netPayable is number && data.netPayable >= 0 &&
+             (!('startPhotoId' in data) || (data.startPhotoId is string && data.startPhotoId.size() <= 128)) &&
+             (!('endPhotoId' in data) || (data.endPhotoId is string && data.endPhotoId.size() <= 128)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+             data.dateKey is string && data.dateKey.size() == 10 &&
+             data.monthKey is string && data.monthKey.size() == 7 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /dutySessions/{sessionId} {
+      allow get: if isValidId(sessionId) && isSignedIn() && (existing().driverUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().driverUid == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(sessionId) &&
+                       isSignedIn() &&
+                       incoming().keys().hasAll([
+                         'driverUid', 'driverName', 'vehicleNumber', 'status', 'startTimeEpochMs', 'endTimeEpochMs',
+                         'startOdometerKm', 'endOdometerKm', 'totalKilometers', 'actualDutyHours', 'fixedDutyHours',
+                         'fixedAmount', 'foodAllowance', 'overtimeHours', 'overtimeAmount', 'otherEarnings',
+                         'advanceDeduction', 'grossEarnings', 'netPayable', 'dateKey', 'monthKey', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'driverUid', 'driverName', 'vehicleNumber', 'status', 'startTimeEpochMs', 'endTimeEpochMs',
+                         'startLatitude', 'startLongitude', 'endLatitude', 'endLongitude',
+                         'startOdometerKm', 'endOdometerKm', 'totalKilometers', 'actualDutyHours', 'fixedDutyHours',
+                         'fixedAmount', 'foodAllowance', 'overtimeHours', 'overtimeAmount', 'otherEarnings',
+                         'advanceDeduction', 'grossEarnings', 'netPayable', 'startPhotoId', 'endPhotoId', 'notes',
+                         'dateKey', 'monthKey', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidDutySession(incoming()) &&
+                       (
+                         isAdmin() ||
+                         (incoming().driverUid == request.auth.uid && incoming().status == 'ON_DUTY')
+                       );
+
+      allow update: if isValidId(sessionId) &&
+                       isSignedIn() &&
+                       isValidDutySession(incoming()) &&
+                       incoming().driverUid == existing().driverUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isAdmin() ||
+                         // Terminal state locking: driver can only update while existing status is ON_DUTY
+                         (
+                           existing().driverUid == request.auth.uid &&
+                           existing().status == 'ON_DUTY' &&
+                           incoming().endOdometerKm >= existing().startOdometerKm &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'status', 'endTimeEpochMs', 'endLatitude', 'endLongitude', 'endOdometerKm',
+                             'totalKilometers', 'actualDutyHours', 'fixedAmount', 'foodAllowance',
+                             'overtimeHours', 'overtimeAmount', 'otherEarnings', 'advanceDeduction',
+                             'grossEarnings', 'netPayable', 'startPhotoId', 'endPhotoId', 'notes', 'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isValidId(sessionId) && isAdmin();
+    }
+
+    // --- 6. ATTENDANCE ---
+    function isValidAttendance(data) {
+      return data.driverUid is string && data.driverUid.size() >= 1 && data.driverUid.size() <= 128 &&
+             data.driverName is string && data.driverName.size() >= 2 && data.driverName.size() <= 80 &&
+             data.dateKey is string && data.dateKey.size() == 10 &&
+             data.monthKey is string && data.monthKey.size() == 7 &&
+             data.status in ['ON_DUTY', 'PRESENT', 'HALF_DAY', 'ABSENT'] &&
+             data.checkInEpochMs is int && data.checkInEpochMs >= 0 &&
+             data.checkOutEpochMs is int && data.checkOutEpochMs >= 0 &&
+             data.dutyHours is number && data.dutyHours >= 0 && data.dutyHours <= 72 &&
+             data.totalKm is number && data.totalKm >= 0 && data.totalKm <= 50000 &&
+             data.sessionId is string && data.sessionId.size() <= 128 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /attendance/{attendanceId} {
+      allow get: if isValidId(attendanceId) && isSignedIn() && (existing().driverUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().driverUid == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(attendanceId) &&
+                       isSignedIn() &&
+                       incoming().keys().hasAll(['driverUid', 'driverName', 'dateKey', 'monthKey', 'status', 'checkInEpochMs', 'checkOutEpochMs', 'dutyHours', 'totalKm', 'sessionId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['driverUid', 'driverName', 'dateKey', 'monthKey', 'status', 'checkInEpochMs', 'checkOutEpochMs', 'dutyHours', 'totalKm', 'sessionId', 'createdAt', 'updatedAt']) &&
+                       isValidAttendance(incoming()) &&
+                       (isAdmin() || incoming().driverUid == request.auth.uid);
+
+      allow update: if isValidId(attendanceId) &&
+                       isSignedIn() &&
+                       isValidAttendance(incoming()) &&
+                       incoming().driverUid == existing().driverUid &&
+                       incoming().dateKey == existing().dateKey &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isAdmin() ||
+                         (
+                           existing().driverUid == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'checkOutEpochMs', 'dutyHours', 'totalKm', 'sessionId', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isValidId(attendanceId) && isAdmin();
+    }
+
+    // --- 7. GPS LOCATIONS ---
+    function isValidGpsLocation(data) {
+      return data.driverUid is string && data.driverUid.size() >= 1 && data.driverUid.size() <= 128 &&
+             data.driverName is string && data.driverName.size() >= 2 && data.driverName.size() <= 80 &&
+             data.vehicleNumber is string && data.vehicleNumber.size() >= 2 && data.vehicleNumber.size() <= 30 &&
+             data.sessionId is string && data.sessionId.size() >= 1 && data.sessionId.size() <= 128 &&
+             data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
+             data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+             data.speedKmh is number && data.speedKmh >= 0 && data.speedKmh <= 300 &&
+             data.bearing is number && data.bearing >= 0 && data.bearing <= 360 &&
+             data.accuracyMeters is number && data.accuracyMeters >= 0 && data.accuracyMeters <= 5000 &&
+             data.recordedAtEpochMs is int && data.recordedAtEpochMs > 0 &&
+             data.moving is bool &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    match /gpsLocations/{locationId} {
+      allow get: if isValidId(locationId) && isSignedIn() && (existing().driverUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().driverUid == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(locationId) &&
+                       isSignedIn() &&
+                       incoming().keys().hasAll(['driverUid', 'driverName', 'vehicleNumber', 'sessionId', 'latitude', 'longitude', 'speedKmh', 'bearing', 'accuracyMeters', 'recordedAtEpochMs', 'moving', 'createdAt']) &&
+                       incoming().keys().hasOnly(['driverUid', 'driverName', 'vehicleNumber', 'sessionId', 'latitude', 'longitude', 'speedKmh', 'bearing', 'accuracyMeters', 'recordedAtEpochMs', 'moving', 'createdAt']) &&
+                       isValidGpsLocation(incoming()) &&
+                       (isAdmin() || (
+                         incoming().driverUid == request.auth.uid &&
+                         get(/databases/$(database)/documents/dutySessions/$(incoming().sessionId)).data.driverUid == request.auth.uid
+                       ));
+
+      allow update: if false;
+      allow delete: if isValidId(locationId) && isAdmin();
+    }
+
+    // --- 8. SPEEDOMETER PHOTOS ---
+    function isValidSpeedometerPhoto(data) {
+      return data.driverUid is string && data.driverUid.size() >= 1 && data.driverUid.size() <= 128 &&
+             data.driverName is string && data.driverName.size() >= 2 && data.driverName.size() <= 80 &&
+             data.vehicleNumber is string && data.vehicleNumber.size() >= 2 && data.vehicleNumber.size() <= 30 &&
+             data.sessionId is string && data.sessionId.size() >= 1 && data.sessionId.size() <= 128 &&
+             data.phase in ['START', 'END'] &&
+             data.odometerKm is number && data.odometerKm >= 0 && data.odometerKm <= 10000000 &&
+             data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
+             data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+             data.capturedAtEpochMs is int && data.capturedAtEpochMs > 0 &&
+             data.photoBase64 is string && data.photoBase64.size() >= 10 && data.photoBase64.size() <= 750000 &&
+             (!('storageUrl' in data) || (data.storageUrl is string && data.storageUrl.size() <= 500)) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    match /speedometerPhotos/{photoId} {
+      allow get: if isValidId(photoId) && isSignedIn() && (existing().driverUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().driverUid == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(photoId) &&
+                       isSignedIn() &&
+                       incoming().keys().hasAll(['driverUid', 'driverName', 'vehicleNumber', 'sessionId', 'phase', 'odometerKm', 'latitude', 'longitude', 'capturedAtEpochMs', 'photoBase64', 'createdAt']) &&
+                       incoming().keys().hasOnly(['driverUid', 'driverName', 'vehicleNumber', 'sessionId', 'phase', 'odometerKm', 'latitude', 'longitude', 'capturedAtEpochMs', 'photoBase64', 'storageUrl', 'createdAt']) &&
+                       isValidSpeedometerPhoto(incoming()) &&
+                       (isAdmin() || incoming().driverUid == request.auth.uid);
+
+      allow update: if false;
+      allow delete: if isValidId(photoId) && isAdmin();
+    }
+
+    // --- 9. PAYMENTS ---
+    function isValidPayment(data) {
+      return data.driverUid is string && data.driverUid.size() >= 1 && data.driverUid.size() <= 128 &&
+             data.driverName is string && data.driverName.size() >= 2 && data.driverName.size() <= 80 &&
+             data.monthKey is string && data.monthKey.size() == 7 &&
+             (!('sessionId' in data) || (data.sessionId is string && data.sessionId.size() <= 128)) &&
+             data.baseAmount is number && data.baseAmount >= 0 &&
+             data.foodAllowance is number && data.foodAllowance >= 0 &&
+             data.overtimeAmount is number && data.overtimeAmount >= 0 &&
+             data.otherEarnings is number && data.otherEarnings >= 0 &&
+             data.advanceDeducted is number && data.advanceDeducted >= 0 &&
+             data.netAmount is number && data.netAmount >= 0 &&
+             data.paymentMethod in ['UPI', 'CASH', 'BANK_TRANSFER'] &&
+             (!('referenceNumber' in data) || (data.referenceNumber is string && data.referenceNumber.size() <= 100)) &&
+             data.status in ['PAID', 'PENDING'] &&
+             data.paidAtEpochMs is int && data.paidAtEpochMs > 0 &&
+             data.processedByUid is string && data.processedByUid.size() >= 1 && data.processedByUid.size() <= 128 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && isSignedIn() && (existing().driverUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().driverUid == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(paymentId) &&
+                       isAdmin() &&
+                       incoming().keys().hasAll(['driverUid', 'driverName', 'monthKey', 'baseAmount', 'foodAllowance', 'overtimeAmount', 'otherEarnings', 'advanceDeducted', 'netAmount', 'paymentMethod', 'status', 'paidAtEpochMs', 'processedByUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['driverUid', 'driverName', 'monthKey', 'sessionId', 'baseAmount', 'foodAllowance', 'overtimeAmount', 'otherEarnings', 'advanceDeducted', 'netAmount', 'paymentMethod', 'referenceNumber', 'status', 'paidAtEpochMs', 'processedByUid', 'createdAt', 'updatedAt']) &&
+                       incoming().processedByUid == request.auth.uid &&
+                       isValidPayment(incoming());
+
+      allow update: if isValidId(paymentId) &&
+                       isAdmin() &&
+                       isValidPayment(incoming()) &&
+                       incoming().driverUid == existing().driverUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentMethod', 'referenceNumber', 'updatedAt']);
+
+      allow delete: if isValidId(paymentId) && isAdmin();
+    }
+
+    // --- 10. ADVANCES ---
+    function isValidAdvance(data) {
+      return data.driverUid is string && data.driverUid.size() >= 1 && data.driverUid.size() <= 128 &&
+             data.driverName is string && data.driverName.size() >= 2 && data.driverName.size() <= 80 &&
+             data.amount is number && data.amount > 0 && data.amount <= 500000 &&
+             data.reason is string && data.reason.size() >= 2 && data.reason.size() <= 200 &&
+             data.monthKey is string && data.monthKey.size() == 7 &&
+             data.status in ['PENDING', 'APPROVED', 'DEDUCTED'] &&
+             data.issuedAtEpochMs is int && data.issuedAtEpochMs > 0 &&
+             data.approvedByUid is string && data.approvedByUid.size() <= 128 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /advances/{advanceId} {
+      allow get: if isValidId(advanceId) && isSignedIn() && (existing().driverUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().driverUid == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(advanceId) &&
+                       isSignedIn() &&
+                       incoming().keys().hasAll(['driverUid', 'driverName', 'amount', 'reason', 'monthKey', 'status', 'issuedAtEpochMs', 'approvedByUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['driverUid', 'driverName', 'amount', 'reason', 'monthKey', 'status', 'issuedAtEpochMs', 'approvedByUid', 'createdAt', 'updatedAt']) &&
+                       isValidAdvance(incoming()) &&
+                       (
+                         isAdmin() ||
+                         (incoming().driverUid == request.auth.uid && incoming().status == 'PENDING' && incoming().approvedByUid == '')
+                       );
+
+      allow update: if isValidId(advanceId) &&
+                       isAdmin() &&
+                       isValidAdvance(incoming()) &&
+                       incoming().driverUid == existing().driverUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedByUid', 'amount', 'reason', 'updatedAt']);
+
+      allow delete: if isValidId(advanceId) && isAdmin();
+    }
+
+    // --- 11. MONTHLY REPORTS ---
+    function isValidMonthlyReport(data) {
+      return data.driverUid is string && data.driverUid.size() >= 1 && data.driverUid.size() <= 128 &&
+             data.driverName is string && data.driverName.size() >= 2 && data.driverName.size() <= 80 &&
+             data.monthKey is string && data.monthKey.size() == 7 &&
+             data.totalDuties is int && data.totalDuties >= 0 &&
+             data.presentDays is int && data.presentDays >= 0 &&
+             data.totalHours is number && data.totalHours >= 0 &&
+             data.totalOvertimeHours is number && data.totalOvertimeHours >= 0 &&
+             data.totalKilometers is number && data.totalKilometers >= 0 &&
+             data.totalFixedAmount is number && data.totalFixedAmount >= 0 &&
+             data.totalFoodAllowance is number && data.totalFoodAllowance >= 0 &&
+             data.totalOvertimeAmount is number && data.totalOvertimeAmount >= 0 &&
+             data.totalOtherEarnings is number && data.totalOtherEarnings >= 0 &&
+             data.totalAdvances is number && data.totalAdvances >= 0 &&
+             data.totalPaid is number && data.totalPaid >= 0 &&
+             data.netBalance is number &&
+             data.generatedByUid is string && data.generatedByUid.size() >= 1 && data.generatedByUid.size() <= 128 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /monthlyReports/{reportId} {
+      allow get: if isValidId(reportId) && isSignedIn() && (existing().driverUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().driverUid == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(reportId) &&
+                       isAdmin() &&
+                       incoming().keys().hasAll([
+                         'driverUid', 'driverName', 'monthKey', 'totalDuties', 'presentDays', 'totalHours',
+                         'totalOvertimeHours', 'totalKilometers', 'totalFixedAmount', 'totalFoodAllowance',
+                         'totalOvertimeAmount', 'totalOtherEarnings', 'totalAdvances', 'totalPaid',
+                         'netBalance', 'generatedByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'driverUid', 'driverName', 'monthKey', 'totalDuties', 'presentDays', 'totalHours',
+                         'totalOvertimeHours', 'totalKilometers', 'totalFixedAmount', 'totalFoodAllowance',
+                         'totalOvertimeAmount', 'totalOtherEarnings', 'totalAdvances', 'totalPaid',
+                         'netBalance', 'generatedByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().generatedByUid == request.auth.uid &&
+                       isValidMonthlyReport(incoming());
+
+      allow update: if isValidId(reportId) &&
+                       isAdmin() &&
+                       isValidMonthlyReport(incoming()) &&
+                       incoming().driverUid == existing().driverUid &&
+                       incoming().monthKey == existing().monthKey &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'driverName', 'totalDuties', 'presentDays', 'totalHours', 'totalOvertimeHours',
+                         'totalKilometers', 'totalFixedAmount', 'totalFoodAllowance', 'totalOvertimeAmount',
+                         'totalOtherEarnings', 'totalAdvances', 'totalPaid', 'netBalance', 'generatedByUid', 'updatedAt'
+                       ]);
+
+      allow delete: if isValidId(reportId) && isAdmin();
+    }
+
+    // --- 12. AUDIT LOGS ---
+    function isValidAuditLog(data) {
+      return data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+             data.actorName is string && data.actorName.size() >= 2 && data.actorName.size() <= 80 &&
+             data.actorRole in ['ADMIN', 'DRIVER'] &&
+             data.action is string && data.action.size() >= 2 && data.action.size() <= 80 &&
+             data.entityType is string && data.entityType.size() >= 2 && data.entityType.size() <= 60 &&
+             data.entityId is string && data.entityId.size() <= 128 &&
+             data.details is string && data.details.size() <= 500 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isSignedIn() && (existing().actorUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().actorUid == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(logId) &&
+                       isSignedIn() &&
+                       incoming().keys().hasAll(['actorUid', 'actorName', 'actorRole', 'action', 'entityType', 'entityId', 'details', 'createdAt']) &&
+                       incoming().keys().hasOnly(['actorUid', 'actorName', 'actorRole', 'action', 'entityType', 'entityId', 'details', 'createdAt']) &&
+                       incoming().actorUid == request.auth.uid &&
+                       (incoming().actorRole == 'DRIVER' || isAdmin()) &&
+                       isValidAuditLog(incoming());
+
+      allow update, delete: if false;
+    }
+  }
+}

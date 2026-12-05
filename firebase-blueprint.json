@@ -1,0 +1,313 @@
+{
+  "entities": {
+    "Admin": {
+      "title": "Admin",
+      "description": "Fleet owner and authorized administrators for Akbar Driver Pro.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID of the admin." },
+        "name": { "type": "string", "description": "Full name of the admin (e.g., Akbar Khan)." },
+        "age": { "type": "integer", "description": "Age of the admin." },
+        "mobile": { "type": "string", "description": "Contact mobile number." },
+        "email": { "type": "string", "format": "email", "description": "Verified Google account email." },
+        "role": { "type": "string", "enum": ["OWNER", "ADMIN"], "description": "Administrative role." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["uid", "name", "age", "mobile", "email", "role", "createdAt", "updatedAt"]
+    },
+    "Driver": {
+      "title": "Driver",
+      "description": "Registered fleet driver profile and assignment metadata.",
+      "type": "object",
+      "properties": {
+        "driverUid": { "type": "string", "description": "Firebase Auth UID of the driver (empty until claimed if pre-registered by admin)." },
+        "fullName": { "type": "string", "description": "Driver full legal name." },
+        "mobile": { "type": "string", "description": "Driver phone number." },
+        "email": { "type": "string", "format": "email", "description": "Driver Google Sign-In email." },
+        "licenseNumber": { "type": "string", "description": "Driving license identifier." },
+        "assignedVehicleNumber": { "type": "string", "description": "Default assigned vehicle registration number." },
+        "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE", "SUSPENDED"], "description": "Driver employment status." },
+        "onDuty": { "type": "boolean", "description": "Whether the driver is currently on an active duty shift." },
+        "activeSessionId": { "type": "string", "description": "Currently active duty session ID if on duty." },
+        "lastLatitude": { "type": "number", "description": "Latest GPS latitude." },
+        "lastLongitude": { "type": "number", "description": "Latest GPS longitude." },
+        "lastLocationAtEpochMs": { "type": "integer", "description": "Timestamp in epoch ms of last GPS fix." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["driverUid", "fullName", "mobile", "email", "licenseNumber", "assignedVehicleNumber", "status", "onDuty", "createdAt", "updatedAt"]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "Fleet vehicle registration, odometer, and driver assignment.",
+      "type": "object",
+      "properties": {
+        "vehicleNumber": { "type": "string", "description": "Vehicle registration plate." },
+        "model": { "type": "string", "description": "Vehicle make and model." },
+        "fuelType": { "type": "string", "enum": ["DIESEL", "PETROL", "CNG", "EV"], "description": "Fuel type." },
+        "assignedDriverUid": { "type": "string", "description": "UID of assigned driver or empty." },
+        "assignedDriverName": { "type": "string", "description": "Name of assigned driver." },
+        "currentOdometerKm": { "type": "number", "description": "Latest recorded odometer reading in km." },
+        "status": { "type": "string", "enum": ["ACTIVE", "MAINTENANCE", "IDLE"], "description": "Vehicle operational status." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["vehicleNumber", "model", "fuelType", "assignedDriverUid", "currentOdometerKm", "status", "createdAt", "updatedAt"]
+    },
+    "SalaryConfiguration": {
+      "title": "SalaryConfiguration",
+      "description": "Per-driver salary, overtime, and food allowance rules configured by Admin.",
+      "type": "object",
+      "properties": {
+        "driverUid": { "type": "string" },
+        "driverName": { "type": "string" },
+        "fixedDutyHours": { "type": "number" },
+        "fixedDutyAmount": { "type": "number" },
+        "foodAllowanceEnabled": { "type": "boolean" },
+        "foodAllowanceAmount": { "type": "number" },
+        "overtimeEnabled": { "type": "boolean" },
+        "overtimeRatePerHour": { "type": "number" },
+        "halfHourOvertimeEnabled": { "type": "boolean" },
+        "otherEarningsDefault": { "type": "number" },
+        "updatedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["driverUid", "driverName", "fixedDutyHours", "fixedDutyAmount", "foodAllowanceEnabled", "foodAllowanceAmount", "overtimeEnabled", "overtimeRatePerHour", "halfHourOvertimeEnabled", "otherEarningsDefault", "updatedByUid", "createdAt", "updatedAt"]
+    },
+    "DutySession": {
+      "title": "DutySession",
+      "description": "Single shift session from Duty Start to Duty End with odometer, GPS, and computed pay.",
+      "type": "object",
+      "properties": {
+        "driverUid": { "type": "string" },
+        "driverName": { "type": "string" },
+        "vehicleNumber": { "type": "string" },
+        "status": { "type": "string", "enum": ["ON_DUTY", "COMPLETED"] },
+        "startTimeEpochMs": { "type": "integer" },
+        "endTimeEpochMs": { "type": "integer" },
+        "startLatitude": { "type": "number" },
+        "startLongitude": { "type": "number" },
+        "endLatitude": { "type": "number" },
+        "endLongitude": { "type": "number" },
+        "startOdometerKm": { "type": "number" },
+        "endOdometerKm": { "type": "number" },
+        "totalKilometers": { "type": "number" },
+        "actualDutyHours": { "type": "number" },
+        "fixedDutyHours": { "type": "number" },
+        "fixedAmount": { "type": "number" },
+        "foodAllowance": { "type": "number" },
+        "overtimeHours": { "type": "number" },
+        "overtimeAmount": { "type": "number" },
+        "otherEarnings": { "type": "number" },
+        "advanceDeduction": { "type": "number" },
+        "grossEarnings": { "type": "number" },
+        "netPayable": { "type": "number" },
+        "startPhotoId": { "type": "string" },
+        "endPhotoId": { "type": "string" },
+        "notes": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "monthKey": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["driverUid", "driverName", "vehicleNumber", "status", "startTimeEpochMs", "endTimeEpochMs", "startOdometerKm", "endOdometerKm", "totalKilometers", "actualDutyHours", "fixedDutyHours", "fixedAmount", "foodAllowance", "overtimeHours", "overtimeAmount", "otherEarnings", "advanceDeduction", "grossEarnings", "netPayable", "dateKey", "monthKey", "createdAt", "updatedAt"]
+    },
+    "Attendance": {
+      "title": "Attendance",
+      "description": "Daily driver attendance ledger linked to duty sessions.",
+      "type": "object",
+      "properties": {
+        "driverUid": { "type": "string" },
+        "driverName": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "monthKey": { "type": "string" },
+        "status": { "type": "string", "enum": ["ON_DUTY", "PRESENT", "HALF_DAY", "ABSENT"] },
+        "checkInEpochMs": { "type": "integer" },
+        "checkOutEpochMs": { "type": "integer" },
+        "dutyHours": { "type": "number" },
+        "totalKm": { "type": "number" },
+        "sessionId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["driverUid", "driverName", "dateKey", "monthKey", "status", "checkInEpochMs", "checkOutEpochMs", "dutyHours", "totalKm", "sessionId", "createdAt", "updatedAt"]
+    },
+    "GPSLocation": {
+      "title": "GPSLocation",
+      "description": "Real-time timestamped GPS telemetry record captured while driver is on duty.",
+      "type": "object",
+      "properties": {
+        "driverUid": { "type": "string" },
+        "driverName": { "type": "string" },
+        "vehicleNumber": { "type": "string" },
+        "sessionId": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "speedKmh": { "type": "number" },
+        "bearing": { "type": "number" },
+        "accuracyMeters": { "type": "number" },
+        "recordedAtEpochMs": { "type": "integer" },
+        "moving": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["driverUid", "driverName", "vehicleNumber", "sessionId", "latitude", "longitude", "speedKmh", "bearing", "accuracyMeters", "recordedAtEpochMs", "moving", "createdAt"]
+    },
+    "SpeedometerPhoto": {
+      "title": "SpeedometerPhoto",
+      "description": "Captured speedometer photograph with odometer reading, vehicle, session, and GPS fix.",
+      "type": "object",
+      "properties": {
+        "driverUid": { "type": "string" },
+        "driverName": { "type": "string" },
+        "vehicleNumber": { "type": "string" },
+        "sessionId": { "type": "string" },
+        "phase": { "type": "string", "enum": ["START", "END"] },
+        "odometerKm": { "type": "number" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "capturedAtEpochMs": { "type": "integer" },
+        "photoBase64": { "type": "string" },
+        "storageUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["driverUid", "driverName", "vehicleNumber", "sessionId", "phase", "odometerKm", "latitude", "longitude", "capturedAtEpochMs", "photoBase64", "createdAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Processed driver payout record with deterministic idempotency key to prevent duplicate payments.",
+      "type": "object",
+      "properties": {
+        "driverUid": { "type": "string" },
+        "driverName": { "type": "string" },
+        "monthKey": { "type": "string" },
+        "sessionId": { "type": "string" },
+        "baseAmount": { "type": "number" },
+        "foodAllowance": { "type": "number" },
+        "overtimeAmount": { "type": "number" },
+        "otherEarnings": { "type": "number" },
+        "advanceDeducted": { "type": "number" },
+        "netAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["UPI", "CASH", "BANK_TRANSFER"] },
+        "referenceNumber": { "type": "string" },
+        "status": { "type": "string", "enum": ["PAID", "PENDING"] },
+        "paidAtEpochMs": { "type": "integer" },
+        "processedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["driverUid", "driverName", "monthKey", "baseAmount", "foodAllowance", "overtimeAmount", "otherEarnings", "advanceDeducted", "netAmount", "paymentMethod", "status", "paidAtEpochMs", "processedByUid", "createdAt", "updatedAt"]
+    },
+    "Advance": {
+      "title": "Advance",
+      "description": "Cash or salary advance issued to a driver or requested by a driver.",
+      "type": "object",
+      "properties": {
+        "driverUid": { "type": "string" },
+        "driverName": { "type": "string" },
+        "amount": { "type": "number" },
+        "reason": { "type": "string" },
+        "monthKey": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "DEDUCTED"] },
+        "issuedAtEpochMs": { "type": "integer" },
+        "approvedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["driverUid", "driverName", "amount", "reason", "monthKey", "status", "issuedAtEpochMs", "approvedByUid", "createdAt", "updatedAt"]
+    },
+    "MonthlyReport": {
+      "title": "MonthlyReport",
+      "description": "Aggregated monthly report per driver summarizing duties, hours, km, salary, advances, and payouts.",
+      "type": "object",
+      "properties": {
+        "driverUid": { "type": "string" },
+        "driverName": { "type": "string" },
+        "monthKey": { "type": "string" },
+        "totalDuties": { "type": "integer" },
+        "presentDays": { "type": "integer" },
+        "totalHours": { "type": "number" },
+        "totalOvertimeHours": { "type": "number" },
+        "totalKilometers": { "type": "number" },
+        "totalFixedAmount": { "type": "number" },
+        "totalFoodAllowance": { "type": "number" },
+        "totalOvertimeAmount": { "type": "number" },
+        "totalOtherEarnings": { "type": "number" },
+        "totalAdvances": { "type": "number" },
+        "totalPaid": { "type": "number" },
+        "netBalance": { "type": "number" },
+        "generatedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["driverUid", "driverName", "monthKey", "totalDuties", "presentDays", "totalHours", "totalOvertimeHours", "totalKilometers", "totalFixedAmount", "totalFoodAllowance", "totalOvertimeAmount", "totalOtherEarnings", "totalAdvances", "totalPaid", "netBalance", "generatedByUid", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable audit trail for administrative and driver operational events.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorRole": { "type": "string", "enum": ["ADMIN", "DRIVER"] },
+        "action": { "type": "string" },
+        "entityType": { "type": "string" },
+        "entityId": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorName", "actorRole", "action", "entityType", "entityId", "details", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Admin user profiles including owner Akbar Khan."
+    },
+    "/drivers/{driverId}": {
+      "schema": { "$ref": "#/entities/Driver" },
+      "description": "Registered fleet driver profiles."
+    },
+    "/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/Vehicle" },
+      "description": "Fleet vehicles and current odometer readings."
+    },
+    "/salaryConfigurations/{configId}": {
+      "schema": { "$ref": "#/entities/SalaryConfiguration" },
+      "description": "Per-driver salary, overtime, and food allowance settings."
+    },
+    "/dutySessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/DutySession" },
+      "description": "Driver duty sessions with start/end odometer, GPS, and pay breakdown."
+    },
+    "/attendance/{attendanceId}": {
+      "schema": { "$ref": "#/entities/Attendance" },
+      "description": "Daily driver attendance records."
+    },
+    "/gpsLocations/{locationId}": {
+      "schema": { "$ref": "#/entities/GPSLocation" },
+      "description": "Timestamped live GPS location fixes during active duty."
+    },
+    "/speedometerPhotos/{photoId}": {
+      "schema": { "$ref": "#/entities/SpeedometerPhoto" },
+      "description": "Start and end speedometer verification photos and readings."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Idempotent salary payment records processed by Admin."
+    },
+    "/advances/{advanceId}": {
+      "schema": { "$ref": "#/entities/Advance" },
+      "description": "Salary advances and deductions."
+    },
+    "/monthlyReports/{reportId}": {
+      "schema": { "$ref": "#/entities/MonthlyReport" },
+      "description": "Generated monthly summary reports per driver."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable operational audit logs."
+    }
+  }
+}
